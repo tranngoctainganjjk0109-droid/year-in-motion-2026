@@ -18,17 +18,37 @@ const freshMonth = (): MonthData => ({ unlocked: false, locked: false, cards: []
 
 type View = 'journey' | 'reveal' | 'tarot'
 type PasteTarget = 'photo' | 'sticker' | 'tag'
+type InviteRole = 'me' | 'partner'
+
+function getRoomAndRole(search = window.location.search): { room: string; role: InviteRole } {
+  const params = new URLSearchParams(search)
+  const role = params.get('as') === 'partner' ? 'partner' : 'me'
+  return { room: params.get('room')?.trim() || 'XB7W1I', role }
+}
+
+function buildInviteLinks(room: string): Record<InviteRole, string> {
+  const publicBase = import.meta.env.VITE_PUBLIC_APP_URL?.replace(/\/$/, '')
+  const baseUrl = publicBase || window.location.origin
+  const pathname = publicBase ? '/' : window.location.pathname
+  const build = (role: InviteRole) => {
+    const url = new URL(pathname, baseUrl)
+    url.searchParams.set('room', room)
+    url.searchParams.set('as', role)
+    return url.toString()
+  }
+  return { me: build('me'), partner: build('partner') }
+}
 
 export default function App() {
-  const [room] = useState(() => {
+  const [[room, role]] = useState(() => {
+    const identity = getRoomAndRole()
     const params = new URLSearchParams(window.location.search)
-    let code = params.get('room')
-    if (!code) {
-      code = Math.random().toString(36).slice(2, 8).toUpperCase()
-      params.set('room', code)
+    if (!params.has('room') || !params.has('as')) {
+      params.set('room', identity.room)
+      params.set('as', identity.role)
       window.history.replaceState({}, '', `${window.location.pathname}?${params}`)
     }
-    return code
+    return [identity.room, identity.role] as const
   })
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('local')
   const [presence, setPresence] = useState<Record<string, { online: boolean; month: number; cursor?: { x: number; y: number }; typing?: boolean }>>({})
@@ -38,7 +58,7 @@ export default function App() {
   const [view, setView] = useState<View>('journey')
   const [sound, setSound] = useState(false)
   const [nicknameOpen, setNicknameOpen] = useState(false)
-  const [copied, setCopied] = useState(false)
+  const [copiedRole, setCopiedRole] = useState<InviteRole | null>(null)
   const [pendingImage, setPendingImage] = useState<{ dataUrl: string; name: string } | null>(null)
     const [stickerFrame, setStickerFrame] = useState<Sticker['frame']>('polaroid')
   const [pasteTargetOpen, setPasteTargetOpen] = useState(false)
@@ -64,29 +84,37 @@ export default function App() {
     const sync = createSyncAdapter(room)
     adapterRef.current = sync
     const unsubscribeStatus = sync.subscribeStatus(setSyncStatus)
+    const identityKey = `year-in-motion:player:${room}:${role}`
     let localId: string | null = null
-    try { localId = sessionStorage.getItem(`year-in-motion:player:${room}`) } catch { /* Use an ephemeral identity when browser storage is disabled. */ }
+    try { localId = sessionStorage.getItem(identityKey) } catch { /* Use an ephemeral identity when browser storage is disabled. */ }
     if (!localId) {
       localId = makeId()
-      try { sessionStorage.setItem(`year-in-motion:player:${room}`, localId) } catch { /* This visit can remain ephemeral. */ }
+      try { sessionStorage.setItem(identityKey, localId) } catch { /* This visit can remain ephemeral. */ }
     }
     setPlayerId(localId)
     let active = true
     void sync.load().then(loaded => {
       if (!active) return
-      const existing = loaded.players[localId!]
+      const requestedName = role === 'me' ? 'Tài Ngân' : 'Huy Hoàng'
+      const requestedColor = role === 'me' ? '#F6D6E0' : '#6BA8D8'
+      const rolePlayer = Object.values(loaded.players).find(item => item.name === requestedName)
+      const resolvedId = loaded.players[localId!]
+        ? localId!
+        : rolePlayer?.id ?? localId!
+      const existing = loaded.players[resolvedId]
+      setPlayerId(resolvedId)
+      try { sessionStorage.setItem(identityKey, resolvedId) } catch { /* The role remains available in this visit. */ }
       const participants = Object.values(loaded.players).slice(0, 2)
       if (existing && participants.some(item => item.id === existing.id)) setRoomState(normalizeRoomState(loaded))
       else if (participants.length >= 2) {
-        const assigned = participants[1]
+        const assigned = rolePlayer ?? participants[role === 'me' ? 1 : 0]
+        if (!assigned) return
         setPlayerId(assigned.id)
-        try { sessionStorage.setItem(`year-in-motion:player:${room}`, assigned.id) } catch { /* The existing room role remains usable for this visit. */ }
+        try { sessionStorage.setItem(identityKey, assigned.id) } catch { /* The existing room role remains usable for this visit. */ }
         setRoomState(normalizeRoomState(loaded))
       } else {
-        const count = participants.length
-        const name = count === 0 ? 'Huy Hoàng' : 'Tài Ngân'
-        const player = { id: localId!, name, color: count === 0 ? '#6BA8D8' : '#F6D6E0', online: true, month: 1 }
-        const next = { ...loaded, players: { ...loaded.players, [localId!]: player } }
+        const newPlayer = { id: resolvedId, name: requestedName, color: requestedColor, online: true, month: 1 }
+        const next = { ...loaded, players: { ...loaded.players, [resolvedId]: newPlayer } }
         setRoomState(next)
         void sync.publish(next)
       }
@@ -94,7 +122,7 @@ export default function App() {
     const unsubscribe = sync.subscribe(incoming => setRoomState(incoming))
     const unsubscribePresence = sync.subscribePresence(setPresence)
     return () => { active = false; unsubscribe(); unsubscribePresence(); unsubscribeStatus(); sync.close(); adapterRef.current = null }
-  }, [room])
+  }, [room, role])
 
   const commit = useCallback((recipe: (previous: RoomState) => RoomState) => {
     setRoomState(previous => {
@@ -248,18 +276,16 @@ export default function App() {
     chime()
   }
 
-  const copyInvite = async () => {
-    const isDesktop = new URLSearchParams(window.location.search).has('desktop')
-    const publicBase = import.meta.env.VITE_PUBLIC_APP_URL?.replace(/\/$/, '')
-    const invite = isDesktop && !publicBase
-      ? room
-      : `${publicBase || window.location.origin}${window.location.pathname}?room=${encodeURIComponent(room)}`
+  const copyInvite = async (inviteRole: InviteRole) => {
+    const invite = buildInviteLinks(room)[inviteRole]
     try {
       await navigator.clipboard.writeText(invite)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1800)
-      if (isDesktop && !publicBase) setNotice(`Room code ${room} copied. Open the web app on the other device and add ?room=${room} to its address.`)
-    } catch { setNotice(`Room code: ${room}`) }
+      setCopiedRole(inviteRole)
+      setTimeout(() => setCopiedRole(current => current === inviteRole ? null : current), 1800)
+      if (new URLSearchParams(window.location.search).has('desktop') && !import.meta.env.VITE_PUBLIC_APP_URL) {
+        setNotice('Đã copy link. Để mời thiết bị khác, hãy đặt VITE_PUBLIC_APP_URL thành địa chỉ web đã deploy rồi build lại app desktop.')
+      }
+    } catch { setNotice(`Không copy được tự động. Link ${inviteRole === 'me' ? 'Tài Ngân' : 'Huy Hoàng'}: ${invite}`) }
   }
 
   const exportJson = () => {
@@ -344,10 +370,10 @@ export default function App() {
           <span className="brand-copy"><strong>2026: our year, in motion</strong><small>a little room for everything</small></span>
         </a>
         <div className="room-tools">
-          <div className="room-invite"><span className="room-label">SHARED ROOM</span><span className="room-code">{room}</span><button className="icon-button copy-room" onClick={() => void copyInvite()} aria-label="Copy invite link">{copied ? <Check size={15} /> : <Copy size={15} />}</button><button className="invite-button" onClick={() => void copyInvite()}><Link2 size={14} /> {copied ? 'Copied!' : 'Invite'}</button></div>
+          <div className="room-invite"><span className="room-label">SHARED ROOM</span><span className="room-code">{room}</span><span className={`role-badge role-${role}`}>Bản của {role === 'me' ? 'Tài Ngân' : 'Huy Hoàng'}</span><button className={`invite-button ${role === 'me' ? 'current-role' : ''}`} onClick={() => void copyInvite('me')}><Link2 size={13} />{copiedRole === 'me' ? 'Đã copy!' : 'Copy link của tui'}</button><button className={`invite-button ${role === 'partner' ? 'current-role' : ''}`} onClick={() => void copyInvite('partner')}><Link2 size={13} />{copiedRole === 'partner' ? 'Đã copy!' : 'Copy link của bồ'}</button></div>
           <div className="presence-group"><span className={`live-dot ${presence[playerId]?.online ? 'online' : ''}`} title={presence[playerId]?.online ? 'You are online' : 'You are offline'} /><span className="presence-name">{player?.name ?? 'Huy Hoàng'} <i style={{ background: player?.color ?? '#6BA8D8' }} /></span><span className={`live-dot small ${presence[otherPlayers[0]?.id ?? '']?.online ? 'online' : ''}`} title={presence[otherPlayers[0]?.id ?? '']?.online ? 'Other participant online' : 'Other participant away'} /><span className="presence-name second"><i style={{ background: otherPlayers[0]?.color ?? '#F6D6E0' }} />{otherPlayers[0]?.name ?? 'Tài Ngân'}</span><span className="presence-month">{presence[otherPlayers[0]?.id ?? '']?.typing ? 'is jotting a note…' : `THIS MONTH · ${smallMonths[(presence[otherPlayers[0]?.id ?? '']?.month ?? month) - 1]}`}</span></div>
         </div>
-        <button className="mobile-room-chip" onClick={() => void copyInvite()} title="Copy invite link"><Link2 size={12} />{room}<Copy size={11} /></button>
+        <div className="mobile-room-chip"><span className={`role-badge role-${role}`}>Bản của {role === 'me' ? 'Tài Ngân' : 'Huy Hoàng'}</span><button onClick={() => void copyInvite('me')} aria-label="Copy link của tui"><Copy size={12} />Tui</button><button onClick={() => void copyInvite('partner')} aria-label="Copy link của bồ"><Copy size={12} />Bồ</button></div>
         <div className="top-actions">
           <span className={`mode-badge sync-${syncStatus}`} title={syncStatus === 'local' ? 'This room is only syncing in this browser' : syncStatus === 'offline' ? 'Supabase is configured but currently unreachable' : undefined}><span />{syncLabel[syncStatus]}</span>
           <button className="icon-button sound-button" title={sound ? 'Turn sound off' : 'Turn sound on'} onClick={() => setSound(!sound)}>{sound ? <Volume2 size={17} /> : <VolumeX size={17} />}</button>

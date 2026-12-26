@@ -197,14 +197,24 @@ export function createSyncAdapter(room: string): SyncAdapter {
     subscribe(callback) { listeners.add(callback); return () => { listeners.delete(callback) } },
     subscribePresence(callback) { presenceListeners.add(callback); callback({ ...presence }); return () => { presenceListeners.delete(callback) } },
     async track(playerId, month, cursor, typing = false) {
-      if (channel) {
-        try { await channel.track({ playerId, month, cursor, typing, onlineAt: new Date().toISOString() }) }
-        catch { setStatus('offline') }
-      }
-      presence[playerId] = { online: true, month, cursor, typing }
-broadcast?.postMessage({ type: 'presence', playerId, month, cursor, typing, online: true })
-      notifyPresence()
-}
-}
-
-}
+        if (channel) {
+          try {
+            await channel.track({ playerId, month, cursor, typing, onlineAt: new Date().toISOString() })
+          } catch {
+            setStatus('offline')
+          }
+        }
+        presence[playerId] = { online: true, month, cursor, typing }
+        broadcast?.postMessage({ type: 'presence', playerId, month, cursor, typing, online: true })
+        notifyPresence()
+      },
+      async uploadImage(dataUrl: string) {
+        return dataUrl
+      },
+      close() {
+        if (typeof window !== 'undefined') {
+          window.removeEventListener('storage', storageListener)
+        }
+      },
+    }
+  }

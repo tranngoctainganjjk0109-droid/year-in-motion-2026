@@ -132,7 +132,7 @@ export function createSyncAdapter(room: string): SyncAdapter {
     channel = supabase.channel(`room:${room}`, { config: { presence: { key: storageKey } } })
       .on('broadcast', { event: 'room-state' }, ({ payload }) => emit(payload as RoomState))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'rooms', filter: `id=eq.${room}` }, payload => {
-        const state = (payload.new as { state_json?: RoomState } | undefined)?.state_json
+        const state = (payload.new as { state?: RoomState } | undefined)?.state
         if (state) emit(state)
       })
       .on('presence', { event: 'sync' }, () => {
@@ -162,10 +162,10 @@ export function createSyncAdapter(room: string): SyncAdapter {
       }
       if (supabase) {
         try {
-          const { data, error } = await supabase.from('rooms').select('state_json').eq('id', room).maybeSingle()
+          const { data, error } = await supabase.from('rooms').select('state').eq('id', room).maybeSingle()
           if (error) throw error
           databaseAvailable = true
-          if (data?.state_json) cached = mergeRoomState(cached, data.state_json as RoomState)
+          if (data?.state) cached = mergeRoomState(cached, data.state as RoomState)
           if (channelConnected) setStatus('realtime')
         } catch { databaseAvailable = false; setStatus('offline') }
       }
@@ -181,10 +181,10 @@ export function createSyncAdapter(room: string): SyncAdapter {
       try {
         const { error: rpcError } = await supabase.rpc('merge_room_state', { p_room_id: room, p_state: state })
         if (rpcError) {
-          const { data, error: readError } = await supabase.from('rooms').select('state_json').eq('id', room).maybeSingle()
+          const { data, error: readError } = await supabase.from('rooms').select('state').eq('id', room).maybeSingle()
           if (readError) throw readError
-          const merged = mergeRoomState(data?.state_json as RoomState ?? createRoomState(), state)
-          const { error: writeError } = await supabase.from('rooms').upsert({ id: room, state_json: merged, updated_at: new Date().toISOString() })
+          const merged = mergeRoomState(data?.state as RoomState ?? createRoomState(), state)
+          const { error: writeError } = await supabase.from('rooms').upsert({ id: room, state: merged, updated_at: new Date().toISOString() })
           if (writeError) throw writeError
         }
         databaseAvailable = true
@@ -202,26 +202,4 @@ export function createSyncAdapter(room: string): SyncAdapter {
         catch { setStatus('offline') }
       }
       presence[playerId] = { online: true, month, cursor, typing }
-      broadcast?.postMessage({ type: 'presence', playerId, month, cursor, typing, online: true })
-      notifyPresence()
-    },
-    async uploadImage(dataUrl, roomName, month, id) {
-      if (!supabase) return dataUrl
-      try {
-        const blob = await (await fetch(dataUrl)).blob()
-        const path = `${roomName}/${month}/${id}.webp`
-        const { error } = await supabase.storage.from('scrapbook-media').upload(path, blob, { contentType: 'image/webp', upsert: true })
-        if (error) return dataUrl
-        return supabase.storage.from('scrapbook-media').getPublicUrl(path).data.publicUrl
-      } catch { return dataUrl }
-    },
-    close() {
-      if (typeof window !== 'undefined') window.removeEventListener('storage', storageListener)
-      let trackedId: string | null = null
-      try { trackedId = sessionStorage.getItem(`year-in-motion:player:${room}`) } catch { /* The local demo can be ephemeral. */ }
-      if (trackedId) broadcast?.postMessage({ type: 'presence', playerId: trackedId, online: false })
-      broadcast?.close()
-      if (channel && supabase) void supabase.removeChannel(channel)
-    },
-  }
-}
+      broadcast?.post

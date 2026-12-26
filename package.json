@@ -1,0 +1,57 @@
+{
+  "name": "year-in-motion-2026",
+  "private": true,
+  "version": "1.0.0",
+  "description": "A pastel year-in-review and 2027 reflection space",
+  "author": "Year in Motion",
+  "type": "module",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "desktop:build": "npm run build && electron-builder --mac dmg"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.57.0",
+    "html-to-image": "^1.11.13",
+    "lucide-react": "^0.468.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.13",
+    "@types/react": "^19.1.10",
+    "@types/react-dom": "^19.1.7",
+    "@vitejs/plugin-react": "^5.0.2",
+    "electron": "^37.2.6",
+    "electron-builder": "^26.0.12",
+    "tailwindcss": "^4.1.13",
+    "typescript": "~5.8.3",
+    "vite": "^7.1.4"
+  },
+  "build": {
+    "appId": "app.yearinmotion.desktop",
+    "productName": "2026 Our Year in Motion",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        "dmg"
+      ]
+    },
+    "dmg": {
+      "artifactName": "2026-Our-Year-in-Motion-${arch}.dmg"
+    }
+  },
+  "allowScripts": {
+    "electron@37.10.3": true
+  }
+}

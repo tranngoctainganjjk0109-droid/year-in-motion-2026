@@ -174,7 +174,6 @@ export function createSyncAdapter(room: string): SyncAdapter {
     async publish(state) {
       cached = mergeRoomState(cached, state)
       try { localStorage.setItem(storageKey, JSON.stringify(cached)) } catch { /* Local persistence may be disabled. */ }
-      broadcast?.postMessage({ type: 'presence', playerId, month, cursor, typing, online: true })
       if (!supabase) return
       setStatus('syncing')
       if (channel) void channel.send({ type: 'broadcast', event: 'room-state', payload: state })
@@ -199,13 +198,26 @@ export function createSyncAdapter(room: string): SyncAdapter {
     async track(playerId, month, cursor, typing = false) {
         if (channel) {
           try {
-            await channel.track({ playerId, month, cursor, typing, onlineAt: new Date().toISOString() })
+            await channel.track({
+              playerId,
+              month,
+              cursor,
+              typing,
+              onlineAt: new Date().toISOString(),
+            })
           } catch {
             setStatus('offline')
           }
         }
         presence[playerId] = { online: true, month, cursor, typing }
-        broadcast?.postMessage({ type: 'presence', playerId, month, cursor, typing, online: true })
+        broadcast?.postMessage({
+          type: 'presence',
+          playerId,
+          month,
+          cursor,
+          typing,
+          online: true,
+        })
         notifyPresence()
       },
       async uploadImage(dataUrl: string) {
@@ -217,4 +229,4 @@ export function createSyncAdapter(room: string): SyncAdapter {
         }
       },
     }
-  }
+}

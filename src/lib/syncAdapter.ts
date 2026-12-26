@@ -174,7 +174,7 @@ export function createSyncAdapter(room: string): SyncAdapter {
     async publish(state) {
       cached = mergeRoomState(cached, state)
       try { localStorage.setItem(storageKey, JSON.stringify(cached)) } catch { /* Local persistence may be disabled. */ }
-      broadcast?.postMessage(cached)
+      broadcast?.postMessage({ type: 'presence', playerId, month, cursor, typing, online: true })
       if (!supabase) return
       setStatus('syncing')
       if (channel) void channel.send({ type: 'broadcast', event: 'room-state', payload: state })
@@ -202,4 +202,6 @@ export function createSyncAdapter(room: string): SyncAdapter {
         catch { setStatus('offline') }
       }
       presence[playerId] = { online: true, month, cursor, typing }
-      broadcast?.post
+broadcast?.postMessage({ type: 'presence', playerId, month, cursor, typing, online: true })
+      notifyPresence()
+}

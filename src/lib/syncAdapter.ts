@@ -205,3 +205,6 @@ export function createSyncAdapter(room: string): SyncAdapter {
 broadcast?.postMessage({ type: 'presence', playerId, month, cursor, typing, online: true })
       notifyPresence()
 }
+}
+
+}
